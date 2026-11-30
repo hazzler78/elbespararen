@@ -81,6 +81,47 @@ export function trackCustomEvent(eventName: string, parameters?: Record<string, 
 }
 
 /**
+ * Queue a GA4 event that must survive an immediate navigation.
+ *
+ * gtag only pushes onto dataLayer. A location change in the same turn
+ * unloads the page before gtag.js sends the hit, so the event is lost.
+ * Beacon + event_callback, then onDone. If analytics is off, onDone runs now.
+ */
+export function trackEventBeforeNavigation(
+  eventName: string,
+  parameters: Record<string, unknown> | undefined,
+  onDone: () => void,
+  timeoutMs = 1000
+): void {
+  let finished = false;
+  const timer = window.setTimeout(finish, timeoutMs + 200);
+
+  function finish() {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(timer);
+    onDone();
+  }
+
+  if (!isAnalyticsEnabled() || !window.gtag) {
+    finish();
+    return;
+  }
+
+  try {
+    window.gtag('event', eventName, {
+      ...(parameters || {}),
+      transport_type: 'beacon',
+      event_callback: finish,
+      event_timeout: timeoutMs,
+    });
+  } catch (error) {
+    console.error('Failed to track event:', error);
+    finish();
+  }
+}
+
+/**
  * Predefined events for common actions
  */
 export const AnalyticsEvents = {
@@ -141,9 +182,17 @@ export const AnalyticsEvents = {
   salesysOpened: (params: Record<string, unknown>) =>
     trackCustomEvent('salesys_opened', params),
 
-  /** SaleSys iframe postMessage redirect — best-effort completion proxy. */
-  salesysRedirect: (params: Record<string, unknown>) =>
-    trackCustomEvent('salesys_redirect', params),
+  /**
+   * SaleSys iframe postMessage redirect — best-effort completion proxy.
+   * Pass onSent when the page is about to navigate; the hit is sent first.
+   */
+  salesysRedirect: (params: Record<string, unknown>, onSent?: () => void) => {
+    if (onSent) {
+      trackEventBeforeNavigation('salesys_redirect', params, onSent);
+      return;
+    }
+    trackCustomEvent('salesys_redirect', params);
+  },
 
   /** Off-site affiliate redirect (non-SaleSys providers). */
   affiliateRedirect: (params: Record<string, unknown>) =>

@@ -44,6 +44,7 @@ export default function ContractsPage() {
     form: SalesysFormConfig;
     providerName: string;
     providerId: string;
+    contractType?: string;
     attributionReferrer?: string;
     externalUrl?: string;
   } | null>(null);
@@ -234,6 +235,7 @@ export default function ContractsPage() {
         form,
         providerName: provider?.name || form.label,
         providerId: provider?.id || form.formId,
+        contractType: kind === "variable" ? "rörligt" : "fastpris",
         attributionReferrer: provider?.affiliateUrl || form.signupUrl,
         externalUrl,
       });
@@ -444,6 +446,7 @@ export default function ContractsPage() {
           form={salesysEmbed.form}
           providerName={salesysEmbed.providerName}
           providerId={salesysEmbed.providerId}
+          contractType={salesysEmbed.contractType}
           pageContext="contracts_quick"
           attributionReferrer={salesysEmbed.attributionReferrer}
           externalUrl={salesysEmbed.externalUrl}

@@ -25,6 +25,35 @@ export function readStoredUtm(): Record<string, string> {
   }
 }
 
+const GA_PARAM_MAX = 100;
+
+function clipParam(value: string): string {
+  return value.length > GA_PARAM_MAX ? value.slice(0, GA_PARAM_MAX) : value;
+}
+
+/**
+ * First-touch source / medium / campaign for a later conversion event.
+ * Uses utm_* captured on landing (sessionStorage). When those are missing,
+ * source falls back to document.referrer.
+ */
+export function readFirstTouchAttribution(): {
+  source: string;
+  medium: string;
+  campaign: string;
+} {
+  const utm = readStoredUtm();
+  const referrer = typeof document !== 'undefined' ? document.referrer : '';
+  const source = utm.utm_source || referrer || '(direct)';
+  const medium =
+    utm.utm_medium || (!utm.utm_source && referrer ? 'referral' : '(none)');
+  const campaign = utm.utm_campaign || '(not set)';
+  return {
+    source: clipParam(source),
+    medium: clipParam(medium),
+    campaign: clipParam(campaign),
+  };
+}
+
 export function storeUtmFromUrl(url: URL): void {
   const stored = readStoredUtm();
   let changed = false;
