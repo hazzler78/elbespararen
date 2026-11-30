@@ -54,6 +54,7 @@ export default function ProviderComparison({
     providerName: string;
     providerId: string;
     pageContext: string;
+    contractType?: string;
     attributionReferrer?: string;
     externalUrl?: string;
   } | null>(null);
@@ -253,6 +254,7 @@ export default function ProviderComparison({
         form: salesysForm,
         providerName: comparison.provider.name,
         providerId: comparison.provider.id,
+        contractType: comparison.provider.contractType,
         pageContext: enableConsumptionEntry ? "contracts" : "result",
         attributionReferrer,
         externalUrl: attributionReferrer,
@@ -678,6 +680,7 @@ export default function ProviderComparison({
           form={salesysEmbed.form}
           providerName={salesysEmbed.providerName}
           providerId={salesysEmbed.providerId}
+          contractType={salesysEmbed.contractType}
           pageContext={salesysEmbed.pageContext}
           attributionReferrer={salesysEmbed.attributionReferrer}
           externalUrl={salesysEmbed.externalUrl}

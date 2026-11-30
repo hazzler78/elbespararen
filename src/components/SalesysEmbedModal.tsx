@@ -10,6 +10,7 @@ import {
   type SalesysFormConfig,
 } from "@/lib/salesys-forms";
 import { AnalyticsEvents } from "@/lib/analytics";
+import { readFirstTouchAttribution } from "@/lib/utm-passthrough";
 
 interface SalesysEmbedModalProps {
   open: boolean;
@@ -21,6 +22,8 @@ interface SalesysEmbedModalProps {
   externalUrl?: string;
   providerName: string;
   providerId?: string;
+  /** Supplier contract the customer chose, when the page knows it. */
+  contractType?: string;
   pageContext?: string;
 }
 
@@ -51,11 +54,13 @@ export default function SalesysEmbedModal({
   externalUrl,
   providerName,
   providerId,
+  contractType,
   pageContext = "result",
 }: SalesysEmbedModalProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const openedTrackedRef = useRef(false);
+  const redirectTrackedRef = useRef(false);
   const [iframeHeight, setIframeHeight] = useState(DEFAULT_IFRAME_HEIGHT);
   const [mounted, setMounted] = useState(false);
   const [embedSrc] = useState(() =>
@@ -80,9 +85,36 @@ export default function SalesysEmbedModal({
     }
   }, []);
 
+  const buildRedirectParams = useCallback(
+    (redirectUrl?: string) => {
+      const touch = readFirstTouchAttribution();
+      const params: Record<string, unknown> = {
+        provider: providerName,
+        provider_name: providerName,
+        provider_id: providerId,
+        form_id: form.formId,
+        page_context: pageContext,
+        source: touch.source,
+        medium: touch.medium,
+        campaign: touch.campaign,
+      };
+      if (contractType) params.contract_type = contractType;
+      if (redirectUrl) {
+        try {
+          params.redirect_host = new URL(redirectUrl).host;
+        } catch {
+          // relative or invalid URL — host stays unset
+        }
+      }
+      return params;
+    },
+    [providerName, providerId, form.formId, pageContext, contractType]
+  );
+
   useEffect(() => {
     if (!open) {
       openedTrackedRef.current = false;
+      redirectTrackedRef.current = false;
       return;
     }
     if (!openedTrackedRef.current) {
@@ -159,21 +191,14 @@ export default function SalesysEmbedModal({
         }
         case "redirect": {
           const url = (data as { url?: string }).url;
-          if (!url) break;
-          AnalyticsEvents.salesysRedirect({
-            provider_name: providerName,
-            provider_id: providerId,
-            form_id: form.formId,
-            page_context: pageContext,
-            redirect_host: (() => {
-              try {
-                return new URL(url).host;
-              } catch {
-                return undefined;
-              }
-            })(),
+          // SaleSys posts this once on submit (context "submit") and expects
+          // the parent to navigate. Fire the hit once, then leave — gtag must
+          // flush before assign or GA4 never receives salesys_redirect.
+          if (!url || redirectTrackedRef.current) break;
+          redirectTrackedRef.current = true;
+          AnalyticsEvents.salesysRedirect(buildRedirectParams(url), () => {
+            window.location.assign(url);
           });
-          window.location.assign(url);
           break;
         }
         case "stepChanged": {
@@ -188,7 +213,7 @@ export default function SalesysEmbedModal({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [open, resetModalScroll, providerName, providerId, form.formId, pageContext]);
+  }, [open, resetModalScroll, buildRedirectParams]);
 
   if (!open || !mounted) return null;
 
