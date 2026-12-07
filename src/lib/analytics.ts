@@ -80,12 +80,89 @@ export function trackCustomEvent(eventName: string, parameters?: Record<string, 
   }
 }
 
+const GA_PARAM_MAX = 100;
+
+/** Client id gtag stored in the first-party `_ga` cookie, or null. */
+function readGaClientId(): string | null {
+  const match = document.cookie.match(/(?:^|; )_ga=GA\d+\.\d+\.(\d+\.\d+)/);
+  return match ? match[1] : null;
+}
+
+/** Session id and session count from `_ga_<measurement id>`. */
+function readGaSession(): { sid?: string; sct?: string } {
+  const cookieName = '_ga_' + GA_MEASUREMENT_ID.slice(2);
+  const match = document.cookie.match(new RegExp('(?:^|; )' + cookieName + '=([^;]+)'));
+  if (!match) return {};
+  const sid = match[1].match(/\.s(\d+)/);
+  const sct = match[1].match(/\$o(\d+)/);
+  return {
+    sid: sid ? sid[1] : undefined,
+    sct: sct ? sct[1] : undefined,
+  };
+}
+
+/**
+ * Hand a GA4 collect hit to the browser so it survives navigation.
+ * Returns false when there is no client id yet (gtag has not set a cookie).
+ */
+function deliverGa4Hit(
+  eventName: string,
+  parameters: Record<string, unknown> | undefined
+): boolean {
+  const cid = readGaClientId();
+  if (!cid || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(eventName)) return false;
+
+  const params = new URLSearchParams({
+    v: '2',
+    tid: GA_MEASUREMENT_ID,
+    cid,
+    en: eventName,
+    dl: window.location.href,
+    seg: '1',
+  });
+  if (document.title) params.set('dt', document.title.slice(0, 150));
+  const session = readGaSession();
+  if (session.sid) params.set('sid', session.sid);
+  if (session.sct) params.set('sct', session.sct);
+
+  for (const [key, value] of Object.entries(parameters || {})) {
+    if (value == null || typeof value === 'function') continue;
+    if (key === 'transport_type' || key === 'event_callback' || key === 'event_timeout') {
+      continue;
+    }
+    const safeKey = key.replace(/[^A-Za-z0-9_]/g, '').slice(0, 40);
+    if (!safeKey) continue;
+    const text = String(value).slice(0, GA_PARAM_MAX);
+    if (!text) continue;
+    const prefix = typeof value === 'number' && Number.isFinite(value) ? 'epn.' : 'ep.';
+    params.set(prefix + safeKey, text);
+  }
+
+  const url = 'https://www.google-analytics.com/g/collect?' + params.toString();
+  try {
+    if (typeof navigator.sendBeacon === 'function' && navigator.sendBeacon(url)) {
+      return true;
+    }
+  } catch {
+    // sendBeacon can throw if the URL is rejected; try fetch next.
+  }
+  try {
+    void window.fetch(url, { method: 'POST', mode: 'no-cors', keepalive: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Queue a GA4 event that must survive an immediate navigation.
  *
- * gtag only pushes onto dataLayer. A location change in the same turn
- * unloads the page before gtag.js sends the hit, so the event is lost.
- * Beacon + event_callback, then onDone. If analytics is off, onDone runs now.
+ * gtag.js batches hits, and event_callback runs before any collect request
+ * exists. Passing transport_type "beacon" does not change that: current
+ * gtag.js ignores the field and the hit is never sent. navigator.sendBeacon
+ * to /g/collect does survive location changes. onDone runs on the next turn
+ * so the beacon is queued first. Without a client id, fall back to gtag and
+ * the timeout. If analytics is off, onDone runs now.
  */
 export function trackEventBeforeNavigation(
   eventName: string,
@@ -94,16 +171,37 @@ export function trackEventBeforeNavigation(
   timeoutMs = 1000
 ): void {
   let finished = false;
-  const timer = window.setTimeout(finish, timeoutMs + 200);
+  const timers: number[] = [];
 
   function finish() {
     if (finished) return;
     finished = true;
-    window.clearTimeout(timer);
+    for (const id of timers) window.clearTimeout(id);
     onDone();
   }
 
-  if (!isAnalyticsEnabled() || !window.gtag) {
+  function later(ms: number) {
+    timers.push(window.setTimeout(finish, ms));
+  }
+
+  // Safety net if neither beacon nor gtag ever completes.
+  later(timeoutMs + 200);
+
+  if (!isAnalyticsEnabled()) {
+    finish();
+    return;
+  }
+
+  try {
+    if (deliverGa4Hit(eventName, parameters)) {
+      later(0);
+      return;
+    }
+  } catch (error) {
+    console.error('Failed to track event:', error);
+  }
+
+  if (!window.gtag) {
     finish();
     return;
   }
@@ -111,7 +209,6 @@ export function trackEventBeforeNavigation(
   try {
     window.gtag('event', eventName, {
       ...(parameters || {}),
-      transport_type: 'beacon',
       event_callback: finish,
       event_timeout: timeoutMs,
     });
@@ -184,7 +281,8 @@ export const AnalyticsEvents = {
 
   /**
    * SaleSys iframe postMessage redirect — best-effort completion proxy.
-   * Pass onSent when the page is about to navigate; the hit is sent first.
+   * Pass onSent when the page is about to navigate; the collect beacon is
+   * queued before onSent runs.
    */
   salesysRedirect: (params: Record<string, unknown>, onSent?: () => void) => {
     if (onSent) {

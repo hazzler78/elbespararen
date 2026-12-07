@@ -17,13 +17,21 @@ function postFromIframe(iframe: HTMLIFrameElement, data: unknown, origin = SALES
 
 describe("SalesysEmbedModal salesys_redirect", () => {
   const gtag = jest.fn();
+  const sendBeacon = jest.fn(() => true);
 
   beforeEach(() => {
     gtag.mockReset();
+    sendBeacon.mockReset();
+    sendBeacon.mockReturnValue(true);
     localStorage.clear();
     sessionStorage.clear();
+    document.cookie = "_ga=GA1.1.111.222";
     window.scrollTo = () => {};
     window.gtag = gtag;
+    Object.defineProperty(navigator, "sendBeacon", {
+      configurable: true,
+      value: sendBeacon,
+    });
     jest.useFakeTimers();
     localStorage.setItem(
       "elbespararen_cookie_consent",
@@ -73,22 +81,17 @@ describe("SalesysEmbedModal salesys_redirect", () => {
       url: redirectUrl,
     });
 
-    const redirectCalls = gtag.mock.calls.filter((call) => call[1] === "salesys_redirect");
-    expect(redirectCalls).toHaveLength(1);
-    expect(redirectCalls[0][2]).toEqual(
-      expect.objectContaining({
-        provider: "Cheap Energy",
-        contract_type: "rörligt",
-        source: "newsletter",
-        medium: "email",
-        campaign: "november",
-        redirect_host: "avtal.salesys.se",
-        transport_type: "beacon",
-      })
-    );
-    // The page must stay put until gtag accepts the hit. The fallback timer
-    // has not elapsed, so navigation has not been requested yet.
-    expect(typeof redirectCalls[0][2].event_callback).toBe("function");
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+    const hit = new URL(sendBeacon.mock.calls[0][0] as string);
+    expect(hit.searchParams.get("en")).toBe("salesys_redirect");
+    expect(hit.searchParams.get("ep.provider")).toBe("Cheap Energy");
+    expect(hit.searchParams.get("ep.contract_type")).toBe("rörligt");
+    expect(hit.searchParams.get("ep.source")).toBe("newsletter");
+    expect(hit.searchParams.get("ep.medium")).toBe("email");
+    expect(hit.searchParams.get("ep.campaign")).toBe("november");
+    expect(hit.searchParams.get("ep.redirect_host")).toBe("avtal.salesys.se");
+    expect(gtag.mock.calls.some((call) => call[1] === "salesys_redirect")).toBe(false);
+    // Navigation waits until the next turn, after the beacon is queued.
     expect(jest.getTimerCount()).toBeGreaterThan(0);
   });
 
@@ -111,6 +114,7 @@ describe("SalesysEmbedModal salesys_redirect", () => {
       })
     );
 
+    expect(sendBeacon).not.toHaveBeenCalled();
     expect(gtag.mock.calls.some((call) => call[1] === "salesys_redirect")).toBe(false);
   });
 });

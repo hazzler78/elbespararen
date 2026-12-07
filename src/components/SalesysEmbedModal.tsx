@@ -192,8 +192,8 @@ export default function SalesysEmbedModal({
         case "redirect": {
           const url = (data as { url?: string }).url;
           // SaleSys posts this once on submit (context "submit") and expects
-          // the parent to navigate. Fire the hit once, then leave — gtag must
-          // flush before assign or GA4 never receives salesys_redirect.
+          // the parent to navigate. Fire the hit once, then leave on the next
+          // turn so the collect beacon is queued before assign.
           if (!url || redirectTrackedRef.current) break;
           redirectTrackedRef.current = true;
           AnalyticsEvents.salesysRedirect(buildRedirectParams(url), () => {
