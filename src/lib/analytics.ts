@@ -279,6 +279,10 @@ export const AnalyticsEvents = {
   salesysOpened: (params: Record<string, unknown>) =>
     trackCustomEvent('salesys_opened', params),
 
+  /** SaleSys iframe stepChanged — how far the visitor got inside the embed. */
+  salesysStep: (params: Record<string, unknown>) =>
+    trackCustomEvent('salesys_step', params),
+
   /**
    * SaleSys iframe postMessage redirect — best-effort completion proxy.
    * Pass onSent when the page is about to navigate; the collect beacon is
