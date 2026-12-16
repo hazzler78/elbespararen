@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { CloudflareD1Database } from "@/types/cloudflare";
 import { markupKrInclVatToOreExcl } from "@/lib/variable-markup";
+import { selectCardVariableProduct } from "@/lib/price-lookup";
 import { supabaseFindProviderByName } from "@/lib/supabase/elbasen";
 
 export const runtime = 'edge';
@@ -23,6 +24,8 @@ type Normalized = {
   total?: number;
   total_with_vat?: number;
   vat?: number;
+  /** net = påslag + rörliga kostnader + rabatt. markup = bara sparat energyPrice. */
+  paslag_includes?: 'net' | 'markup';
   source: 'live' | 'cache' | 'database' | 'unknown';
   updatedAt?: string;
 };
@@ -74,8 +77,8 @@ const ELPRIS_SLUG_BY_NAME: Record<string, string> = {
  * energi2.se/svekraft.com HTML, och Cheap Energys fil visade en äldre rabatt
  * (-9,5 i stället för -12,9) vilket vände påslaget från -1,36 till +2,04 öre.
  *
- * Urvalet är detsamma som i uppdateringsrouten: billigaste obundna avtal, kvartspris
- * (annars timpris) jämfört med månadspris på årskostnad.
+ * Kortet och beräknad kostnad använder månadspris när det finns (samma produkt som
+ * SaleSys-formuläret), även om kvartspris är billigare. Annars kvartspris, sedan timpris.
  */
 async function lookupViaElprishantering(
   providerKey: string,
@@ -93,28 +96,12 @@ async function lookupViaElprishantering(
     if (!res.ok) return null;
     const json: any = await res.json();
 
-    const obundna: any[] = (json?.products ?? []).filter(
-      (p: any) => (p?.binding_period_months ?? 0) === 0
-    );
-    if (!obundna.length) return null;
-
     const spotOre = Number(json?.spot_price?.ore_kwh);
-    const manadsavgift = (p: any) =>
-      Math.max(0, Number(p?.components?.monthly_fee ?? 0) - Number(p?.components?.customer_discount_per_month ?? 0));
-    const paslag = (p: any) => Number(p?.breakdown?.energy_price_excl_vat) - spotOre;
-    const arskostnad = (p: any) => manadsavgift(p) * 12 + (paslag(p) * kwh) / 100;
-
-    const kategori = (typ: string) => obundna.filter((p) => p.type === typ);
-    const kvarts = kategori('quarter_hourly');
-    const spotFoljande = kvarts.length ? kvarts : kategori('hourly');
-    const billigaste = (lista: any[]) =>
-      lista.reduce((b: any, p: any) => (!b || arskostnad(p) < arskostnad(b) ? p : b), null);
-    const spotVal = billigaste(spotFoljande);
-    const manadsVal = billigaste(kategori('monthly'));
-    const vald =
-      spotVal && manadsVal
-        ? (arskostnad(spotVal) <= arskostnad(manadsVal) ? spotVal : manadsVal)
-        : (spotVal ?? manadsVal);
+    const vald = selectCardVariableProduct(
+      json?.products ?? [],
+      kwh,
+      Number.isFinite(spotOre) ? spotOre : 0
+    );
     if (!vald) return null;
 
     const c = vald.components ?? {};
@@ -135,6 +122,7 @@ async function lookupViaElprishantering(
       total: b.energy_price_excl_vat,
       total_with_vat: b.total_price,
       vat: b.vat,
+      paslag_includes: 'net',
       source: 'live'
     };
   } catch {
@@ -170,6 +158,7 @@ async function lookupFromDatabase(
     variable_costs: 0,
     el_certificate_fee: 0,
     _12_month_discount: 0,
+    paslag_includes: "markup",
     source: "database",
     updatedAt: provider.updatedAt.toISOString(),
   };
@@ -410,6 +399,7 @@ export async function POST(request: NextRequest) {
         total: pack.total,
         total_with_vat: pack.total_with_vat,
         vat: pack.vat,
+        paslag_includes: 'net',
         source: 'live'
       };
       
