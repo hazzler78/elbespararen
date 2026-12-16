@@ -61,6 +61,8 @@ export default function SalesysEmbedModal({
   const scrollRef = useRef<HTMLDivElement>(null);
   const openedTrackedRef = useRef(false);
   const redirectTrackedRef = useRef(false);
+  const seenStepsRef = useRef<Set<number>>(new Set());
+  const maxStepRef = useRef(-1);
   const [iframeHeight, setIframeHeight] = useState(DEFAULT_IFRAME_HEIGHT);
   const [mounted, setMounted] = useState(false);
   const [embedSrc] = useState(() =>
@@ -115,6 +117,8 @@ export default function SalesysEmbedModal({
     if (!open) {
       openedTrackedRef.current = false;
       redirectTrackedRef.current = false;
+      seenStepsRef.current = new Set();
+      maxStepRef.current = -1;
       return;
     }
     if (!openedTrackedRef.current) {
@@ -204,6 +208,14 @@ export default function SalesysEmbedModal({
         case "stepChanged": {
           // Scroll only inside the modal — never the page under #byt-avtal.
           resetModalScroll();
+          const idx = Number(data.stepIndex);
+          if (!Number.isFinite(idx) || seenStepsRef.current.has(idx)) break;
+          seenStepsRef.current.add(idx);
+          if (idx > maxStepRef.current) maxStepRef.current = idx;
+          AnalyticsEvents.salesysStep({
+            ...buildRedirectParams(),
+            step_index: idx,
+          });
           break;
         }
         default:

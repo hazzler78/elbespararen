@@ -117,4 +117,29 @@ describe("SalesysEmbedModal salesys_redirect", () => {
     expect(sendBeacon).not.toHaveBeenCalled();
     expect(gtag.mock.calls.some((call) => call[1] === "salesys_redirect")).toBe(false);
   });
+
+  it("fires salesys_step once per distinct stepIndex", () => {
+    render(
+      <SalesysEmbedModal
+        open
+        onClose={() => {}}
+        form={form!}
+        providerName="Cheap Energy"
+        providerId="cheap-1"
+        contractType="rörligt"
+        pageContext="contracts"
+      />
+    );
+
+    const iframe = document.querySelector("iframe");
+    expect(iframe).toBeTruthy();
+
+    postFromIframe(iframe as HTMLIFrameElement, { type: "stepChanged", stepIndex: 3 });
+    postFromIframe(iframe as HTMLIFrameElement, { type: "stepChanged", stepIndex: 3 });
+
+    const stepCalls = gtag.mock.calls.filter((call) => call[1] === "salesys_step");
+    expect(stepCalls).toHaveLength(1);
+    expect(stepCalls[0][0]).toBe("event");
+    expect(stepCalls[0][2]).toEqual(expect.objectContaining({ step_index: 3 }));
+  });
 });
