@@ -9,8 +9,8 @@ import ProviderLogo from "@/components/ProviderLogo";
 import SwitchProcess from "./SwitchProcess";
 import SalesysEmbedModal from "./SalesysEmbedModal";
 import { AnalyticsEvents, trackCustomEvent } from "@/lib/analytics";
-import { fullEnergyAdderKrInclVat, markupOreExclToKrInclVat } from "@/lib/variable-markup";
-import { hasUsableLookupMarkup } from "@/lib/price-lookup";
+import { cardPaslagKrExclVat, fullEnergyAdderKrInclVat } from "@/lib/variable-markup";
+import { hasUsableLookupMarkup, isNetLookupPaslag } from "@/lib/price-lookup";
 import { getSalesysFormForProvider } from "@/lib/salesys-forms";
 import type { SalesysFormConfig } from "@/lib/salesys-forms";
 
@@ -61,8 +61,9 @@ export default function ProviderComparison({
   const [selectedContracts, setSelectedContracts] = useState<Record<string, number>>({}); // providerId -> selectedContractIndex
   const [enteredKwh, setEnteredKwh] = useState<number | null>(enableConsumptionEntry ? null : billData.totalKWh);
   const [spotPrices, setSpotPrices] = useState<{ [key: string]: number } | null>(null);
-  const [lookupPaslag, setLookupPaslag] = useState<Record<string, number>>({}); // påslag, kr/kWh inkl. moms
-  const [lookupAdder, setLookupAdder] = useState<Record<string, number>>({}); // påslag + rörliga kostnader + rabatt, för kostnad
+  const [lookupPaslag, setLookupPaslag] = useState<Record<string, number>>({}); // netto, kr/kWh exkl. moms
+  const [lookupAdder, setLookupAdder] = useState<Record<string, number>>({}); // samma netto inkl. moms, för kostnad
+  const [paslagMode, setPaslagMode] = useState<Record<string, "net" | "stored">>({});
 
   const getTags = (provider: any): string[] => {
     const tags: string[] = [];
@@ -138,7 +139,7 @@ export default function ProviderComparison({
     })();
   }, [enableConsumptionEntry]);
 
-  // Fetch provider-specific surcharge (incl. VAT) for rörligt based on area and kWh band
+  // Fetch the card påslag (excl. VAT) and the cost adder (incl. VAT) for rörligt
   useEffect(() => {
     if (!comparisonData) return;
     if (!billData.priceArea) return;
@@ -197,7 +198,21 @@ export default function ProviderComparison({
                 });
               }
               
-              const paslagKr = markupOreExclToKrInclVat(surcharge);
+              const paslagIncludes = (data as { paslag_includes?: "net" | "markup" }).paslag_includes;
+              if (!isNetLookupPaslag({
+                source: (data as { source?: string }).source,
+                paslagIncludes,
+                variableCosts,
+                discount,
+              })) {
+                return [c.provider.id, undefined, undefined] as const;
+              }
+
+              const paslagKr = cardPaslagKrExclVat({
+                markupOreExcl: surcharge,
+                variableCostsOreExcl: variableCosts,
+                discountOreExcl: discount,
+              });
               const adderKr = fullEnergyAdderKrInclVat({
                 markupOreExcl: surcharge,
                 variableCostsOreExcl: variableCosts,
@@ -219,12 +234,25 @@ export default function ProviderComparison({
         if (isCancelled) return;
         const paslag: Record<string, number> = {};
         const adder: Record<string, number> = {};
+        const modes: Record<string, "net" | "stored"> = {};
+        for (const comparison of variableComparisons) modes[comparison.provider.id] = "stored";
         for (const [pid, paslagKr, adderKr] of results) {
-          if (typeof paslagKr === "number" && isFinite(paslagKr)) paslag[pid] = paslagKr;
+          if (typeof paslagKr === "number" && isFinite(paslagKr)) {
+            paslag[pid] = paslagKr;
+            modes[pid] = "net";
+          }
           if (typeof adderKr === "number" && isFinite(adderKr)) adder[pid] = adderKr;
         }
-        setLookupPaslag((prev) => ({ ...prev, ...paslag }));
-        setLookupAdder((prev) => ({ ...prev, ...adder }));
+        const withoutStored = (prev: Record<string, number>, incoming: Record<string, number>) => {
+          const next = { ...prev, ...incoming };
+          for (const [id, mode] of Object.entries(modes)) {
+            if (mode === "stored") delete next[id];
+          }
+          return next;
+        };
+        setLookupPaslag((prev) => withoutStored(prev, paslag));
+        setLookupAdder((prev) => withoutStored(prev, adder));
+        setPaslagMode((prev) => ({ ...prev, ...modes }));
       } catch {
         // ignore
       }
@@ -398,9 +426,24 @@ export default function ProviderComparison({
     const hasMultipleAreaOptions = comparison.provider.contractType === "fastpris" && areaOptions.length > 1;
     const selectedContract = getSelectedContract(comparison.provider);
     const monthlyFee = selectedContract?.månadskostnad || comparison.provider.monthlyFee;
+    const variablePaslagMode = comparison.provider.contractType === "rörligt"
+      ? paslagMode[comparison.provider.id]
+      : undefined;
     const priceValue = comparison.provider.contractType === "rörligt"
-      ? (lookupPaslag[comparison.provider.id] ?? comparison.provider.energyPrice)
+      ? (variablePaslagMode === "net"
+          ? lookupPaslag[comparison.provider.id]
+          : comparison.provider.energyPrice)
       : (selectedContract?.fastpris || comparison.provider.energyPrice);
+    const paslagLabel = variablePaslagMode === "net"
+      ? "Påslag (exkl. moms)"
+      : variablePaslagMode === "stored"
+        ? "Påslag (inkl. moms)"
+        : "Påslag";
+    const paslagTitle = variablePaslagMode === "net"
+      ? "Påslag, rörliga kostnader och nykundsrabatt, exklusive moms."
+      : variablePaslagMode === "stored"
+        ? "Sparat påslag inklusive moms. Aktuellt pris kunde inte hämtas."
+        : undefined;
     const calculatedCost = formatCurrency(calculateProviderCost(comparison, selectedContract));
     const showSavings = !hideSavings && comparison.provider.contractType === "rörligt";
 
@@ -479,13 +522,9 @@ export default function ProviderComparison({
           <div>
             <p
               className="text-sm text-muted"
-              title={
-                comparison.provider.contractType === "rörligt"
-                  ? "Bara leverantörens påslag, inklusive moms. Rörliga kostnader och rabatt ingår i beräknad kostnad, inte i den här siffran."
-                  : undefined
-              }
+              title={paslagTitle}
             >
-              {comparison.provider.contractType === "rörligt" ? "Påslag" : "Fastpris"}
+              {comparison.provider.contractType === "rörligt" ? paslagLabel : "Fastpris"}
             </p>
             <p className="font-semibold">
               {formatPricePerKwh(priceValue)}
@@ -544,7 +583,7 @@ export default function ProviderComparison({
         const area = billData.priceArea?.toLowerCase();
         const spot = area ? (spotPrices[area] || 0) : 0; // kr/kWh
         if (spot > 0) {
-          const surcharge = lookupAdder[comparison.provider.id] ?? lookupPaslag[comparison.provider.id] ?? (comparison.provider.energyPrice || 0);
+          const surcharge = lookupAdder[comparison.provider.id] ?? (comparison.provider.energyPrice || 0);
           const monthlyFee = comparison.provider.monthlyFee || 0;
           const kwh = Math.max(0, effectiveKwh);
           const energyCost = (spot + surcharge) * kwh;
