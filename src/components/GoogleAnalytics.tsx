@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Script from 'next/script';
 import { hasAnalyticsConsent } from '@/lib/cookie-consent';
-import { GA_MEASUREMENT_ID, GA_ENABLED } from '@/lib/analytics';
+import { activeGaMeasurementId, GA_ENABLED } from '@/lib/analytics';
 
 /**
  * Google Analytics Component
@@ -13,7 +13,7 @@ import { GA_MEASUREMENT_ID, GA_ENABLED } from '@/lib/analytics';
  * 3. User has given analytics consent
  */
 export default function GoogleAnalytics() {
-  const gaId = GA_MEASUREMENT_ID;
+  const gaId = activeGaMeasurementId();
   const analyticsEnabled = GA_ENABLED;
   const [shouldLoad, setShouldLoad] = useState(false);
   

@@ -5,8 +5,30 @@
 
 import { hasAnalyticsConsent } from './cookie-consent';
 
-/** GA4 measurement ID (hardcoded; NEXT_PUBLIC_GA_ID is intentionally ignored) */
-export const GA_MEASUREMENT_ID: string = 'G-N8JHZQV6CT';
+/**
+ * GA4 measurement IDs per site (hardcoded; NEXT_PUBLIC_GA_ID is intentionally ignored).
+ * Samma app kör både elbespararen.se och elchef.se, men varje domän har sin
+ * egen GA4-egendom: elchef.se rapporterar till Elens Robin Hoods egendom
+ * (G-SLJHDTCJJ1), övriga domäner till Elbespararens (G-N8JHZQV6CT).
+ */
+export const GA_MEASUREMENT_ID_ELBESPARAREN: string = 'G-N8JHZQV6CT';
+export const GA_MEASUREMENT_ID_ELCHEF: string = 'G-SLJHDTCJJ1';
+
+/** Default-ID (Elbespararen) – används server-side och som fallback. */
+export const GA_MEASUREMENT_ID: string = GA_MEASUREMENT_ID_ELBESPARAREN;
+
+/** Välj GA4-egendom efter domännamn. */
+export function gaMeasurementIdForHostname(hostname: string): string {
+  return hostname === 'elchef.se' || hostname === 'www.elchef.se'
+    ? GA_MEASUREMENT_ID_ELCHEF
+    : GA_MEASUREMENT_ID_ELBESPARAREN;
+}
+
+/** Aktivt GA4-ID för sidan som visas just nu (webbläsaren). */
+export function activeGaMeasurementId(): string {
+  if (typeof window === 'undefined') return GA_MEASUREMENT_ID;
+  return gaMeasurementIdForHostname(window.location.hostname);
+}
 /** GA is on unless explicitly disabled with NEXT_PUBLIC_ENABLE_GA=false */
 export const GA_ENABLED: boolean = process.env.NEXT_PUBLIC_ENABLE_GA !== 'false';
 
